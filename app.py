@@ -6,7 +6,6 @@
 """
 import numpy as np
 import pandas as pd
-import altair as alt
 import streamlit as st
 
 st.set_page_config(page_title="去程—回程联合收益测算器", page_icon="🚢", layout="wide")
@@ -88,46 +87,75 @@ if be_with < 0:
 
 st.divider()
 
-# ---------------- 图表 ----------------
+# ---------------- 图表（纯 SVG，无第三方图表依赖） ----------------
+def _svg_open(w, h):
+    return (f'<svg width="100%" viewBox="0 0 {w} {h}" '
+            f'xmlns="http://www.w3.org/2000/svg" '
+            f'style="font-family:Microsoft YaHei,PingFang SC,sans-serif">')
+
+def bar_svg(items, h=320, w=520):
+    pad_l, pad_r, pad_t, pad_b = 58, 16, 26, 56
+    ph, pw = h - pad_t - pad_b, w - pad_l - pad_r
+    top = max(v for _, v, _ in items) * 1.18
+    gap, bw = pw / len(items), pw / len(items) * 0.52
+    s = [_svg_open(w, h)]
+    for i in range(5):
+        y = pad_t + ph * i / 4
+        s.append(f'<line x1="{pad_l}" y1="{y:.1f}" x2="{w-pad_r}" y2="{y:.1f}" stroke="#e2e8f0"/>')
+        s.append(f'<text x="{pad_l-7}" y="{y+4:.1f}" font-size="10" fill="#94a3b8" text-anchor="end">{top*(1-i/4):,.0f}</text>')
+    for i, (lab, val, col) in enumerate(items):
+        cx = pad_l + gap * (i + 0.5)
+        bh = ph * max(val, 0) / top
+        x, y = cx - bw / 2, pad_t + ph - bh
+        s.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="5" fill="{col}"><title>{lab}: {val:,.1f} 美元/辆</title></rect>')
+        s.append(f'<text x="{cx:.1f}" y="{y-7:.1f}" font-size="12" fill="#334155" text-anchor="middle" font-weight="600">{val:,.0f}</text>')
+        s.append(f'<text x="{cx:.1f}" y="{h-22}" font-size="11" fill="#475569" text-anchor="middle">{lab}</text>')
+    s.append('</svg>')
+    return ''.join(s)
+
+def line_svg(pts, marks, cap_pct, h=320, w=560):
+    pad_l, pad_r, pad_t, pad_b = 62, 18, 24, 48
+    ph, pw = h - pad_t - pad_b, w - pad_l - pad_r
+    ys = [y for _, y in pts]
+    x0, x1 = 0, 40
+    y1, y0 = max(ys) * 1.08, min(0, min(ys))
+    def X(v): return pad_l + (v - x0) / (x1 - x0) * pw
+    def Y(v): return pad_t + (y1 - v) / (y1 - y0) * ph
+    s = [_svg_open(w, h)]
+    for i in range(5):
+        y = pad_t + ph * i / 4
+        s.append(f'<line x1="{pad_l}" y1="{y:.1f}" x2="{w-pad_r}" y2="{y:.1f}" stroke="#e2e8f0"/>')
+        s.append(f'<text x="{pad_l-7}" y="{y+4:.1f}" font-size="10" fill="#94a3b8" text-anchor="end">{y1-(y1-y0)*i/4:,.0f}</text>')
+        xv = x0 + (x1 - x0) * i / 4
+        s.append(f'<text x="{X(xv):.1f}" y="{h-22}" font-size="10" fill="#94a3b8" text-anchor="middle">{xv:.0f}%</text>')
+    poly = ' '.join(f'{X(x):.1f},{Y(y):.1f}' for x, y in pts)
+    s.append(f'<polyline points="{poly}" fill="none" stroke="{BLUE}" stroke-width="2.4"/>')
+    for x, y in marks:
+        s.append(f'<line x1="{X(x):.1f}" y1="{pad_t}" x2="{X(x):.1f}" y2="{pad_t+ph}" stroke="#f59e0b" stroke-dasharray="4 4"/>')
+        s.append(f'<circle cx="{X(x):.1f}" cy="{Y(y):.1f}" r="4.5" fill="#f59e0b"><title>配载率 {x:.0f}%: {y:,.1f} 美元/辆</title></circle>')
+        s.append(f'<text x="{X(x):.1f}" y="{Y(y)-10:.1f}" font-size="10" fill="#b45309" text-anchor="middle" font-weight="600">{y:,.0f}</text>')
+    if 0 <= cap_pct <= 40:
+        s.append(f'<line x1="{X(cap_pct):.1f}" y1="{pad_t}" x2="{X(cap_pct):.1f}" y2="{pad_t+ph}" stroke="#dc2626" stroke-dasharray="2 3"/>')
+    s.append('</svg>')
+    return ''.join(s)
+
 left, right = st.columns([1, 1.25])
 
 with left:
     st.subheader("保本价 vs 即期市场价")
-    df_bar = pd.DataFrame({"项目": ["保本价（无回程）", "保本价（有回程）", "即期市场价"],
-                           "美元/辆": [be_none, be_with, spot],
-                           "类型": ["保本", "保本", "市场"]})
-    bars = alt.Chart(df_bar).mark_bar(cornerRadiusTopLeft=6, cornerRadiusTopRight=6).encode(
-        x=alt.X("项目:N", sort=None, axis=alt.Axis(labelAngle=0, title=None)),
-        y=alt.Y("美元/辆:Q", title="美元/辆"),
-        color=alt.Color("项目:N", scale=alt.Scale(
-            domain=["保本价（无回程）", "保本价（有回程）", "即期市场价"],
-            range=[GREY, BLUE, "#f59e0b"]), legend=None),
-        tooltip=["项目", alt.Tooltip("美元/辆:Q", format=",.1f")])
-    text = bars.mark_text(dy=-8, fontSize=12, color="#334155").encode(text=alt.Text("美元/辆:Q", format=",.0f"))
-    st.altair_chart((bars + text).properties(height=320), use_container_width=True)
+    st.markdown(bar_svg([
+        ("保本价（无回程）", be_none, GREY),
+        ("保本价（有回程）", be_with, BLUE),
+        ("即期市场价", spot, "#f59e0b"),
+    ]), unsafe_allow_html=True)
     st.caption(f"按即期价定价时，本航次毛利 ${gp_spot:,.0f}；回程配载带来的增量全部可让渡给客户而不损毛利。")
 
 with right:
     st.subheader("回程配载率敏感性曲线")
     pcts = np.arange(0, 41)                      # 用整数百分比，避免浮点累加误差
-    curve = pd.DataFrame({"配载率": pcts,
-                          "去程保本价": [(cost - (p / 100) * cap * p_back) / q_forward for p in pcts]})
-    line = alt.Chart(curve).mark_line(color=BLUE, strokeWidth=2.4).encode(
-        x=alt.X("配载率:Q", title="回程配载率（%，按船舶容量计）", axis=alt.Axis(format=".0f")),
-        y=alt.Y("去程保本价:Q", title="去程保本价（美元/辆）"),
-        tooltip=[alt.Tooltip("配载率:Q", format=".0f"), alt.Tooltip("去程保本价:Q", format=",.1f")])
-    rules = alt.Chart(pd.DataFrame({"x": [10, 15, 20]})).mark_rule(
-        color="#f59e0b", strokeDash=[4, 4]).encode(x="x:Q")
-    pts = alt.Chart(curve[curve["配载率"].isin([10, 15, 20])]).mark_circle(
-        size=90, color="#f59e0b").encode(x="配载率:Q", y="去程保本价:Q",
-        tooltip=[alt.Tooltip("配载率:Q", format=".0f"), alt.Tooltip("去程保本价:Q", format=",.1f")])
-    labels = alt.Chart(curve[curve["配载率"].isin([10, 15, 20])]).mark_text(
-        dy=-12, fontSize=11, color="#b45309").encode(
-        x="配载率:Q", y="去程保本价:Q", text=alt.Text("去程保本价:Q", format=",.0f"))
-    cap_rule = alt.Chart(pd.DataFrame({"x": [remain_ratio * 100]})).mark_rule(
-        color="#dc2626", strokeDash=[2, 3]).encode(x="x:Q")
-    st.altair_chart((line + rules + pts + labels + cap_rule).properties(height=320),
-                    use_container_width=True)
+    curve = [(int(p), (cost - (p / 100) * cap * p_back) / q_forward) for p in pcts]
+    marks = [(p, y) for p, y in curve if p in (10, 15, 20)]
+    st.markdown(line_svg(curve, marks, remain_ratio * 100), unsafe_allow_html=True)
     st.caption(f"橙色虚线为 10% / 15% / 20% 三个临界点；红色虚线为剩余舱容上限 {remain_ratio*100:.1f}%。")
 
 # ---------------- 情景表 ----------------
